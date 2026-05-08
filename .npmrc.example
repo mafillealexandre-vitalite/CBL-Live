@@ -1,0 +1,9 @@
+# Copier ce fichier en .npmrc et adapter l'URL à votre registry local.
+# Le fichier .npmrc est ignoré par git (ne jamais commiter de config réseau interne).
+
+# Exemple avec un Artifactory :
+# registry=https://votre-artifactory.exemple.fr/artifactory/api/npm/proxy-npm-npmjs/
+# strict-ssl=false
+
+# Sans registry interne (réseau public) :
+# registry=https://registry.npmjs.org/
