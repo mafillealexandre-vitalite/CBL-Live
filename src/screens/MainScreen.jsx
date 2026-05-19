@@ -3,6 +3,7 @@ import { ref, onValue } from 'firebase/database'
 import { db } from '../firebase'
 import { G, rgb } from '../theme'
 import { fmt } from '../utils'
+import { DEFAULT_ELO, getTier, computeEloMulti, computeElo1v1 } from '../utils/elo'
 import CircleProgress from '../components/CircleProgress'
 import Loader from '../components/Loader'
 import ResultsScreen from './ResultsScreen'
@@ -21,6 +22,22 @@ export default function MainScreen({ sessionId }) {
   }, [sessionId])
 
   const athletes = Object.entries(session?.athletes || {}).map(([name, d]) => ({ name, ...d }))
+
+  // Calcul ELO en jeu (estimé avant les résultats)
+  const eloStake = (() => {
+    const linked = athletes.filter(a => a.athleteId && a.eloAtStart)
+    if (linked.length < 2) return {}
+    const ranked = linked.map(a => ({ id: a.name, elo: a.eloAtStart ?? DEFAULT_ELO }))
+    const deltas = ranked.length === 2
+      ? [
+          computeElo1v1(ranked[0].elo, ranked[1].elo, 'win') - ranked[0].elo,
+          computeElo1v1(ranked[1].elo, ranked[0].elo, 'win') - ranked[1].elo,
+        ]
+      : computeEloMulti(ranked)
+    const result = {}
+    ranked.forEach((a, i) => { result[a.id] = deltas[i] })
+    return result
+  })()
   const allDone = athletes.length > 0 && athletes.every((a) => a.finishTime)
   const timeCap = session?.timeCap || null
   const capReached = !!(timeCap && session?.started && session?.startTime && elapsed >= timeCap * 1000)
@@ -163,35 +180,30 @@ export default function MainScreen({ sessionId }) {
             <div key={a.name} style={{ background: G.bg, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
               {/* En-tête athlète */}
-              <div
-                style={{
-                  background: color,
-                  padding: '8px 12px 8px 14px',
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                }}
-              >
+              <div style={{
+                background: color, padding: '8px 12px 8px 14px', flexShrink: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+              }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: 20,
-                      fontWeight: 900,
-                      color: '#000',
-                      letterSpacing: 1,
-                      lineHeight: 1,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
+                  <div style={{
+                    fontSize: 20, fontWeight: 900, color: '#000',
+                    letterSpacing: 1, lineHeight: 1,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>
                     {a.name.toUpperCase()}
                   </div>
                   <div style={{ fontSize: 11, color: 'rgba(0,0,0,0.65)', fontWeight: 700, letterSpacing: 1, marginTop: 2 }}>
                     {finished ? `✓ ${fmt(a.finishTime)}` : `EX ${idx + 1}/${a.exercises?.length}`}
                   </div>
+                  {/* ELO en jeu (bataille officielle + athlète lié) */}
+                  {session.official && a.eloAtStart && (
+                    <div style={{ fontSize: 10, color: 'rgba(0,0,0,0.55)', fontWeight: 700, marginTop: 1 }}>
+                      ELO {a.eloAtStart ?? DEFAULT_ELO}
+                      {eloStake[a.name] !== undefined
+                        ? ` · en jeu: ${eloStake[a.name] > 0 ? '+' : ''}${eloStake[a.name]}`
+                        : ''}
+                    </div>
+                  )}
                 </div>
                 <CircleProgress
                   pct={finished ? 1 : pct}

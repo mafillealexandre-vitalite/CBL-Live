@@ -6,6 +6,7 @@ import { genId, fmt } from '../utils'
 import { initAudio } from '../audio'
 import QRBlock from '../components/QRBlock'
 import QRCard from '../components/QRCard'
+import { DEFAULT_ELO, getTier } from '../utils/elo'
 
 // Exercices par défaut (circuit d'exemple)
 const DEF_EX = [
@@ -156,7 +157,7 @@ const urlFrom = params.get('from')
 export default function SetupScreen() {
   const [n, setN] = useState(4)
   const [phase, setPhase] = useState('')
-  const [athletes, setAthletes] = useState(PALETTE.map((c) => ({ name: '', color: c })))
+  const [athletes, setAthletes] = useState(PALETTE.map((c) => ({ name: '', color: c, athleteId: null, elo: DEFAULT_ELO })))
   const [exercises, setExercises] = useState(DEF_EX)
   const [newName, setNewName] = useState('')
   const [newReps, setNewReps] = useState(10)
@@ -168,6 +169,20 @@ export default function SetupScreen() {
   const [pasteError, setPasteError] = useState('')
   const [timeCap, setTimeCap] = useState(null)
   const [customCap, setCustomCap] = useState('')
+  const [official, setOfficial] = useState(false)
+  const [registre, setRegistre] = useState([])
+  const [pickerOpen, setPickerOpen] = useState(null) // index de l'athlète en cours de sélection
+  const [pickerSearch, setPickerSearch] = useState('')
+
+  useEffect(() => {
+    get(ref(db, 'athletes')).then(snap => {
+      if (snap.exists()) {
+        const list = Object.entries(snap.val()).map(([id, v]) => ({ id, ...v }))
+        list.sort((a, b) => (b.elo ?? DEFAULT_ELO) - (a.elo ?? DEFAULT_ELO))
+        setRegistre(list)
+      }
+    })
+  }, [])
 
   // Charger les exercices de la session précédente si ?from=ID
   useEffect(() => {
@@ -212,6 +227,8 @@ export default function SetupScreen() {
           a.name,
           {
             color: a.color,
+            athleteId: a.athleteId ?? null,
+            eloAtStart: a.elo ?? DEFAULT_ELO,
             currentExercise: 0,
             finishTime: null,
             noReps: 0,
@@ -238,7 +255,8 @@ export default function SetupScreen() {
         started: false,
         startTime: null,
         timeCap: timeCap || null,
-        exercises, // conservé pour le rechargement via ?from=
+        official: official,
+        exercises,
         athletes: athleteData,
       })
 
@@ -410,49 +428,138 @@ export default function SetupScreen() {
         {/* ② Noms des athlètes */}
         <section>
           <Label>② NOM DES ATHLÈTES</Label>
-          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${n},1fr)`, gap: 10 }}>
-            {athletes.slice(0, n).map((a, i) => (
-              <div
-                key={i}
-                style={{
-                  background: G.surface,
-                  border: `1px solid ${G.border}`,
-                  borderTop: `3px solid ${a.color}`,
-                  borderRadius: 8,
-                  padding: 14,
-                }}
-              >
-                <input
-                  value={a.name}
-                  onChange={(e) =>
-                    setAthletes((prev) => prev.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))
-                  }
-                  placeholder={`Athlète ${i + 1}`}
-                  style={{
-                    width: '100%',
-                    background: 'transparent',
-                    border: 'none',
-                    borderBottom: `1px solid ${G.border}`,
-                    color: G.text,
-                    fontFamily: "'Barlow Condensed',sans-serif",
-                    fontSize: 18,
-                    fontWeight: 700,
-                    outline: 'none',
-                    paddingBottom: 4,
-                    marginBottom: 10,
-                  }}
-                />
-                <input
-                  type="color"
-                  value={a.color}
-                  onChange={(e) =>
-                    setAthletes((prev) => prev.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))
-                  }
-                />
-              </div>
-            ))}
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(n, 3)},1fr)`, gap: 10 }}>
+            {athletes.slice(0, n).map((a, i) => {
+              const tier = getTier(a.elo ?? DEFAULT_ELO)
+              return (
+                <div key={i} style={{
+                  background: G.surface, border: `1px solid ${G.border}`,
+                  borderTop: `3px solid ${a.color}`, borderRadius: 8, padding: 14,
+                }}>
+                  <input
+                    value={a.name}
+                    onChange={(e) =>
+                      setAthletes((prev) => prev.map((x, j) => (j === i ? { ...x, name: e.target.value, athleteId: null, elo: DEFAULT_ELO } : x)))
+                    }
+                    placeholder={`Athlète ${i + 1}`}
+                    style={{
+                      width: '100%', background: 'transparent', border: 'none',
+                      borderBottom: `1px solid ${G.border}`, color: G.text,
+                      fontFamily: "'Barlow Condensed',sans-serif", fontSize: 18,
+                      fontWeight: 700, outline: 'none', paddingBottom: 4, marginBottom: 8,
+                    }}
+                  />
+                  {/* ELO + picker registre */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    {a.athleteId ? (
+                      <span style={{
+                        fontSize: 10, color: tier.color, letterSpacing: 1, fontWeight: 700,
+                        fontFamily: "'Share Tech Mono',monospace",
+                      }}>
+                        ELO {a.elo ?? DEFAULT_ELO} · {tier.label}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 9, color: G.muted, letterSpacing: 1 }}>
+                        Non lié au registre
+                      </span>
+                    )}
+                    {registre.length > 0 && (
+                      <button
+                        onClick={() => { setPickerOpen(i); setPickerSearch('') }}
+                        style={{
+                          background: `rgba(56,189,248,0.1)`, border: `1px solid ${ATLAS_BLUE}40`,
+                          borderRadius: 4, color: ATLAS_BLUE,
+                          fontFamily: "'Barlow Condensed',sans-serif", fontSize: 10,
+                          fontWeight: 700, letterSpacing: 1, padding: '3px 8px', cursor: 'pointer',
+                        }}
+                      >
+                        REGISTRE
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="color" value={a.color}
+                    onChange={(e) =>
+                      setAthletes((prev) => prev.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))
+                    }
+                  />
+                </div>
+              )
+            })}
           </div>
         </section>
+
+        {/* Modal picker registre */}
+        {pickerOpen !== null && (
+          <div style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
+            zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
+          }}>
+            <div style={{
+              background: G.surface, border: `1px solid ${G.border}`,
+              borderRadius: 14, padding: 20, width: '100%', maxWidth: 400,
+            }}>
+              <div style={{ fontSize: 10, letterSpacing: 4, color: G.muted, marginBottom: 12 }}>
+                CHOISIR DANS LE REGISTRE — Athlète {pickerOpen + 1}
+              </div>
+              <input
+                autoFocus
+                value={pickerSearch}
+                onChange={e => setPickerSearch(e.target.value)}
+                placeholder="Rechercher…"
+                style={{
+                  width: '100%', background: G.bg, border: `1px solid ${G.border}`,
+                  borderRadius: 6, color: G.text,
+                  fontFamily: "'Barlow Condensed',sans-serif", fontSize: 15,
+                  padding: '8px 12px', outline: 'none', marginBottom: 12,
+                }}
+              />
+              <div style={{ maxHeight: 300, overflowY: 'auto', display: 'grid', gap: 6 }}>
+                {registre
+                  .filter(r => r.name.toLowerCase().includes(pickerSearch.toLowerCase()))
+                  .map(r => {
+                    const t = getTier(r.elo ?? DEFAULT_ELO)
+                    return (
+                      <button key={r.id} onClick={() => {
+                        setAthletes(prev => prev.map((x, j) => j === pickerOpen
+                          ? { ...x, name: r.name, athleteId: r.id, elo: r.elo ?? DEFAULT_ELO }
+                          : x
+                        ))
+                        setPickerOpen(null)
+                      }} style={{
+                        display: 'flex', alignItems: 'center', gap: 10,
+                        background: G.bg, border: `1px solid ${G.border}`,
+                        borderLeft: `3px solid ${t.color}`, borderRadius: 6,
+                        padding: '10px 12px', cursor: 'pointer', textAlign: 'left',
+                      }}>
+                        <div style={{ flex: 1, fontSize: 14, fontWeight: 700, color: G.text }}>
+                          {r.name}
+                        </div>
+                        <span style={{ fontSize: 9, color: t.color, letterSpacing: 1 }}>{t.label}</span>
+                        <span style={{
+                          fontFamily: "'Share Tech Mono',monospace", fontSize: 16,
+                          color: t.color, fontWeight: 700,
+                        }}>
+                          {r.elo ?? DEFAULT_ELO}
+                        </span>
+                      </button>
+                    )
+                  })}
+              </div>
+              <button
+                onClick={() => setPickerOpen(null)}
+                style={{
+                  marginTop: 12, width: '100%', background: G.border, border: 'none',
+                  borderRadius: 6, color: G.muted,
+                  fontFamily: "'Barlow Condensed',sans-serif", fontSize: 14,
+                  fontWeight: 700, padding: 10, cursor: 'pointer',
+                }}
+              >
+                ANNULER
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Modal coller un circuit */}
         {pasteOpen && (
@@ -788,6 +895,45 @@ export default function SetupScreen() {
           </div>
         </section>
 
+        {/* ⑤ Battle officiel */}
+        <section>
+          <Label>⑤ STATUT ELO</Label>
+          <button
+            onClick={() => setOfficial(v => !v)}
+            style={{
+              width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              background: official ? 'rgba(255,214,10,0.1)' : G.surface,
+              border: `1px solid ${official ? '#FFD60A' : G.border}`,
+              borderRadius: 8, padding: '14px 16px', cursor: 'pointer',
+            }}
+          >
+            <div style={{ textAlign: 'left' }}>
+              <div style={{
+                fontFamily: "'Barlow Condensed',sans-serif", fontSize: 16, fontWeight: 900,
+                letterSpacing: 2, color: official ? '#FFD60A' : G.muted,
+              }}>
+                {official ? '★ BATTLE OFFICIEL' : 'BATTLE AMICAL'}
+              </div>
+              <div style={{ fontSize: 11, color: G.muted, marginTop: 2 }}>
+                {official
+                  ? 'Ce résultat sera comptabilisé dans le classement ELO national'
+                  : 'Ce battle ne modifie pas l\'ELO des athlètes'}
+              </div>
+            </div>
+            <div style={{
+              width: 44, height: 24, borderRadius: 12,
+              background: official ? '#FFD60A' : G.border,
+              position: 'relative', transition: 'background .2s', flexShrink: 0,
+            }}>
+              <div style={{
+                position: 'absolute', top: 3, left: official ? 23 : 3,
+                width: 18, height: 18, borderRadius: '50%', background: '#fff',
+                transition: 'left .2s',
+              }} />
+            </div>
+          </button>
+        </section>
+
         {!canCreate && (
           <div style={{ textAlign: 'center', fontSize: 13, color: G.muted, letterSpacing: 1 }}>
             👥 Remplis au moins 2 noms d'athlètes pour continuer
@@ -815,20 +961,23 @@ export default function SetupScreen() {
         </button>
 
         {createError && (
-          <div
-            style={{
-              background: 'rgba(255,59,48,0.1)',
-              border: '2px solid #FF3B30',
-              borderRadius: 8,
-              padding: '14px 16px',
-              fontSize: 14,
-              color: '#FF3B30',
-              fontWeight: 700,
-            }}
-          >
+          <div style={{
+            background: 'rgba(255,59,48,0.1)', border: '2px solid #FF3B30',
+            borderRadius: 8, padding: '14px 16px', fontSize: 14, color: '#FF3B30', fontWeight: 700,
+          }}>
             {createError}
           </div>
         )}
+
+        {/* Liens ELO */}
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 20, paddingTop: 4 }}>
+          <a href="/?mode=leaderboard" style={{ color: G.muted, fontSize: 10, letterSpacing: 3 }}>
+            🏆 CLASSEMENT NATIONAL
+          </a>
+          <a href="/?mode=admin" style={{ color: G.muted, fontSize: 10, letterSpacing: 3 }}>
+            ⚙ REGISTRE ATHLÈTES
+          </a>
+        </div>
       </div>
     </div>
   )

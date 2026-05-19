@@ -4,6 +4,8 @@ import './index.css'
 import SetupScreen from './screens/SetupScreen'
 import JudgeScreen from './screens/JudgeScreen'
 import MainScreen from './screens/MainScreen'
+import LeaderboardScreen from './screens/LeaderboardScreen'
+import AdminScreen from './screens/AdminScreen'
 
 const params = new URLSearchParams(window.location.search)
 const mode = params.get('mode')
@@ -29,6 +31,12 @@ function App() {
 
   if (mode === 'screen' && sessionId)
     return <MainScreen sessionId={sessionId} />
+
+  if (mode === 'leaderboard')
+    return <LeaderboardScreen />
+
+  if (mode === 'admin')
+    return <AdminScreen />
 
   return <SetupScreen />
 }

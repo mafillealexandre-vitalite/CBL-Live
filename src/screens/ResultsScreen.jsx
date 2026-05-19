@@ -1,5 +1,9 @@
+import { useState, useEffect, useRef } from 'react'
+import { ref, update, get } from 'firebase/database'
+import { db } from '../firebase'
 import { G, rgb } from '../theme'
 import { fmt } from '../utils'
+import { computeEloMulti, computeElo1v1, DEFAULT_ELO, getTier } from '../utils/elo'
 
 const medals = ['🥇', '🥈', '🥉']
 const podiumH = [110, 145, 90] // hauteurs 2e, 1er, 3e
@@ -126,6 +130,64 @@ export default function ResultsScreen({ session, athletes, sessionId, onClose })
   const timeCap = session.timeCap || null
   const dateStr = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
+  // Calcul et sauvegarde ELO pour les battles officiels
+  const [eloDeltas, setEloDeltas] = useState(null)
+  const [eloSaved, setEloSaved] = useState(false)
+  const savedRef = useRef(false)
+
+  useEffect(() => {
+    if (!session.official || savedRef.current) return
+    // Vérifier si l'ELO a déjà été calculé pour cette session
+    get(ref(db, `sessions/${sessionId}/eloUpdated`)).then(snap => {
+      if (snap.val() === true) { setEloSaved(true); return }
+
+      const linked = ranked.filter(a => a.athleteId)
+      if (linked.length < 2) return
+
+      const rankedLinked = ranked.map(a => ({
+        id: a.athleteId,
+        elo: a.eloAtStart ?? DEFAULT_ELO,
+        name: a.name,
+        hasId: !!a.athleteId,
+      }))
+
+      let deltas
+      if (rankedLinked.filter(a => a.hasId).length === 2) {
+        const [first, second] = rankedLinked.filter(a => a.hasId)
+        const d1 = computeElo1v1(first.elo, second.elo, 'win') - first.elo
+        const d2 = computeElo1v1(second.elo, first.elo, 'loss') - second.elo
+        deltas = rankedLinked.map(a => a.id === first.id ? d1 : a.id === second.id ? d2 : 0)
+      } else {
+        deltas = computeEloMulti(rankedLinked)
+      }
+
+      // Construire map nom → delta
+      const deltaMap = {}
+      ranked.forEach((a, i) => { deltaMap[a.name] = deltas[i] ?? 0 })
+      setEloDeltas(deltaMap)
+
+      if (savedRef.current) return
+      savedRef.current = true
+
+      // Mettre à jour Firebase athlètes + marquer session
+      const updates = {}
+      ranked.forEach((a, i) => {
+        if (!a.athleteId) return
+        const delta = deltas[i] ?? 0
+        const oldElo = a.eloAtStart ?? DEFAULT_ELO
+        updates[`athletes/${a.athleteId}/elo`] = oldElo + delta
+        updates[`athletes/${a.athleteId}/battles`] = (a.battles ?? 0) + 1
+        if (delta > 0) updates[`athletes/${a.athleteId}/wins`] = (a.wins ?? 0) + 1
+        else if (delta < 0) updates[`athletes/${a.athleteId}/losses`] = (a.losses ?? 0) + 1
+      })
+      updates[`sessions/${sessionId}/eloUpdated`] = true
+
+      update(ref(db), updates).then(() => setEloSaved(true))
+    })
+  }, [])
+
+  const isOfficial = !!session.official
+
   // Podium [2e, 1er, 3e]
   const ps = [ranked[1] || null, ranked[0] || null, ranked[2] || null]
   const psRank = [1, 0, 2]
@@ -213,6 +275,15 @@ export default function ResultsScreen({ session, athletes, sessionId, onClose })
               ⏱ TIME CAP {Math.floor(timeCap / 60)} MIN
             </div>
           )}
+          {isOfficial && (
+            <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 6,
+              padding: '4px 12px', borderRadius: 20, background: 'rgba(255,214,10,0.1)',
+              border: '1px solid rgba(255,214,10,0.3)' }}>
+              <span style={{ fontSize: 10, color: '#FFD60A', letterSpacing: 3, fontWeight: 700 }}>
+                ★ BATTLE OFFICIEL · ELO MIS À JOUR
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Podium */}
@@ -251,16 +322,25 @@ export default function ResultsScreen({ session, athletes, sessionId, onClose })
                 >
                   {a.name.toUpperCase()}
                 </div>
-                <div
-                  style={{
-                    fontFamily: "'Share Tech Mono',monospace",
-                    fontSize: 10,
-                    color: a.finishTime ? '#30D158' : '#FF3B30',
-                    marginBottom: 6,
-                  }}
-                >
+                <div style={{
+                  fontFamily: "'Share Tech Mono',monospace", fontSize: 10,
+                  color: a.finishTime ? '#30D158' : '#FF3B30', marginBottom: 4,
+                }}>
                   {a.finishTime ? fmt(a.finishTime) : 'DNF'}
                 </div>
+                {/* Delta ELO */}
+                {isOfficial && eloDeltas && eloDeltas[a.name] !== undefined && (
+                  <div style={{
+                    fontFamily: "'Share Tech Mono',monospace", fontSize: 13, fontWeight: 700,
+                    color: eloDeltas[a.name] > 0 ? '#30D158' : eloDeltas[a.name] < 0 ? '#FF3B30' : G.muted,
+                    marginBottom: 6,
+                  }}>
+                    {eloDeltas[a.name] > 0 ? '+' : ''}{eloDeltas[a.name]} ELO
+                  </div>
+                )}
+                {isOfficial && !eloDeltas && a.athleteId && (
+                  <div style={{ fontSize: 10, color: G.muted, marginBottom: 6 }}>calcul ELO…</div>
+                )}
                 <div
                   style={{
                     width: '100%',
